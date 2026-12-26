@@ -19,11 +19,11 @@ class MixinCachedValues:
         self._is_dirty = False
 
     @staticmethod
-    def _path_to_str(path):
+    def _cache_key(path):
         """
-        Convert path to string
+        Keep path components distinct
         """
-        return ".".join(path)
+        return tuple(path)
 
     def _set_not_dirty(self):
         """
@@ -40,7 +40,7 @@ class MixinCachedValues:
         """
         if self._cached_values is None:
             return None
-        full_name = self._path_to_str(path)
+        full_name = self._cache_key(path)
         cached_value = self._cached_values.get(full_name)
         if cached_value is None:
             return None
@@ -54,7 +54,7 @@ class MixinCachedValues:
             self._is_dirty = True
         if self._cached_values is None:
             self._cached_values = {}
-        full_name = self._path_to_str(path)
+        full_name = self._cache_key(path)
         if full_name not in self._cached_values:
             self._cached_values[full_name] = self.CachedValue(path, value, is_dirty)
         else:
