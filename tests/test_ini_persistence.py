@@ -81,6 +81,20 @@ def test_failed_creation_leaves_no_empty_file(tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("bad", [" leading ", "a\rb", "a\n  b", "a\n# comment", "a\n"])
+def test_lossy_ini_values_never_replace_a_good_file(tmp_path, bad):
+    path = tmp_path / "settings.ini"
+    app = Settings(path)
+    before = path.read_bytes()
+    with pytest.raises(ConfigValueError):
+        app.name = bad
+    assert path.read_bytes() == before
+    assert app.name == "untitled"
+    assert list(tmp_path.iterdir()) == [path]
+    app.name = "safe\ncontinuation"
+    assert Settings(path).name == app.name
+
+
 def test_encoding_failure_and_legacy_input(tmp_path):
     path = tmp_path / "app.ini"
     original = "[Global]\nname = café\n".encode("cp1252")
@@ -138,6 +152,17 @@ def test_preserve_permissions_and_symlink(tmp_path):
     assert link.is_symlink()
     assert Settings(path).name == "updated"
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink resolution")
+def test_parent_traversal_after_directory_symlink(tmp_path):
+    directory = tmp_path / "parent" / "child"
+    directory.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(directory, target_is_directory=True)
+    Settings(link / ".." / "app.ini").name = "updated"
+    assert Settings(directory.parent / "app.ini").name == "updated"
+    assert not (tmp_path / "app.ini").exists()
 
 
 def test_only_owned_fields_are_restored(tmp_path):
