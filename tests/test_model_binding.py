@@ -1,5 +1,6 @@
 """Model instances and @config_file share declarations, never mutable sections."""
 import configparser
+from enum import Enum
 
 import pytest
 
@@ -75,6 +76,18 @@ def test_detached_sections_are_isolated():
     a.Account.user = "changed"
     assert b.db.host == App.db.host == "base"
     assert b.Account.user == App.Account.user == "guest"
+
+
+def test_nested_enum_is_not_an_ini_section(tmp_path):
+    class App(ConfigModel):
+        class Choices(Enum):
+            dark = 1
+
+        theme = "light"
+
+    app = App(tmp_path / "settings.ini")
+    assert app.Choices.dark.value == 1
+    assert set(app._fields) == {"theme"}
 
 
 def test_static_binding_does_not_capture_other_roots(tmp_path):

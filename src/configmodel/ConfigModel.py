@@ -2,6 +2,7 @@
 import copy
 import inspect
 import sys
+from enum import Enum
 from typing import ClassVar, NamedTuple, Optional, get_origin
 
 from configmodel.errors import ConfigSchemaError
@@ -74,6 +75,8 @@ def _declarations(model):
             members[name] = _Declaration(owner, value, annotation)
 
     for name, member in members.items():
+        if isinstance(member.value, type) and issubclass(member.value, Enum):
+            continue
         if member.annotation is ClassVar or get_origin(member.annotation) is ClassVar:
             continue
         if not isinstance(member.value, type) and (

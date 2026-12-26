@@ -14,7 +14,7 @@ def config_file(filename, **options):
         path = os.fsdecode(filename)
         if not os.path.isabs(path):
             path = os.path.join(os.path.dirname(inspect.getfile(cls)), path)
-        cls._register_as_static_config(filename=os.path.abspath(path), **options)
+        cls._register_as_static_config(filename=os.path.realpath(path), **options)
         return cls
 
     return decorator
