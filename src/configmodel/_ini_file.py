@@ -8,6 +8,9 @@ import weakref
 
 from .errors import ConfigReadError, ConfigValueError, ConfigWriteError
 
+if os.name == "nt":
+    from . import _permissions
+
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 
@@ -51,11 +54,18 @@ def replace(filename, parser, encoding):
             original = None
         if original is not None and not os.access(filename, os.W_OK):
             raise PermissionError(filename)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding=encoding, dir=os.path.dirname(filename),
-            prefix=".configmodel-", suffix=".tmp", delete=False,
-        ) as stream:
+        copy_acl = os.name == "nt" and original is not None
+        if copy_acl:
+            replacement = _permissions.exclusive_temp(filename, encoding)
+        else:
+            replacement = tempfile.NamedTemporaryFile(
+                mode="w", encoding=encoding, dir=os.path.dirname(filename),
+                prefix=".configmodel-", suffix=".tmp", delete=False,
+            )
+        with replacement as stream:
             tmp = stream.name
+            if copy_acl:
+                _permissions.copy_dacl(filename, tmp)
             parser.write(stream)
             stream.flush()
             os.fsync(stream.fileno())
