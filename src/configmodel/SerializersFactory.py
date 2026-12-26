@@ -13,7 +13,7 @@ class SerializersFactory:
 
     @classmethod
     def get_serializer_by_filename(cls, filename):
-        filename = os.path.abspath(os.fsdecode(filename))
+        filename = os.fsdecode(filename)
         for serializer, extensions in cls.SUPPORTED_SERIALIZERS:
             if filename.lower().endswith(tuple(extensions)):
                 return serializer(filename)

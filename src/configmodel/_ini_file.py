@@ -6,7 +6,7 @@ import tempfile
 import threading
 import weakref
 
-from .errors import ConfigReadError, ConfigWriteError
+from .errors import ConfigReadError, ConfigValueError, ConfigWriteError
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -43,10 +43,10 @@ def replace(filename, parser, encoding):
     tmp = None
     try:
         try:
-            mode = stat.S_IMODE(os.stat(filename).st_mode)
+            original = os.stat(filename)
         except FileNotFoundError:
-            mode = None
-        if mode is not None and not os.access(filename, os.W_OK):
+            original = None
+        if original is not None and not os.access(filename, os.W_OK):
             raise PermissionError(filename)
         with tempfile.NamedTemporaryFile(
             mode="w", encoding=encoding, dir=os.path.dirname(filename),
@@ -56,8 +56,28 @@ def replace(filename, parser, encoding):
             parser.write(stream)
             stream.flush()
             os.fsync(stream.fileno())
-        if mode is not None:
-            os.chmod(tmp, mode)
+        # The INI dialect strips some whitespace and comment continuations.
+        # Compare raw data before replacing a good file with a lossy one.
+        try:
+            candidate, exists = load(tmp, encoding, interpolation=False)
+        except ConfigReadError:
+            raise ConfigValueError("Output cannot be read back as INI") from None
+        if (not exists or parser.defaults() != candidate.defaults()
+                or parser.sections() != candidate.sections()):
+            raise ConfigValueError("Output changes the INI structure")
+        for section in parser.sections():
+            before = dict(parser.items(section, raw=True))
+            after = dict(candidate.items(section, raw=True))
+            if before != after:
+                key = next(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+                raise ConfigValueError(f"Cannot represent [{section}] {key} without data loss")
+        if original is not None:
+            if hasattr(os, "chown"):
+                created = os.stat(tmp)
+                owner = original.st_uid, original.st_gid
+                if owner != (created.st_uid, created.st_gid):
+                    os.chown(tmp, *owner)
+            os.chmod(tmp, stat.S_IMODE(original.st_mode))
         os.replace(tmp, filename)
         tmp = None
     except (OSError, UnicodeError, LookupError, configparser.Error) as error:
