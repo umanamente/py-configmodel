@@ -1,12 +1,16 @@
 """Class decorators for binding a root model or naming a nested section."""
 import inspect
 import os
+from typing import Any, Callable, Type, TypeVar, Union
 
 from configmodel.errors import ConfigSchemaError
 from configmodel.ConfigModel import ConfigModel
 
+_Class = TypeVar("_Class", bound=type)
+_Root = TypeVar("_Root", bound=ConfigModel)
 
-def config_file(filename, **options):
+
+def config_file(filename: Union[str, os.PathLike], **options: Any) -> Callable[[Type[_Root]], Type[_Root]]:
     """Bind a model to a file, resolving a relative name beside its module."""
     def decorator(cls):
         if not isinstance(cls, type) or not issubclass(cls, ConfigModel):
@@ -20,7 +24,7 @@ def config_file(filename, **options):
     return decorator
 
 
-def nested_field(field_name):
+def nested_field(field_name: str) -> Callable[[_Class], _Class]:
     """Name a section without creating an instance or binding it to a root."""
     if not isinstance(field_name, str) or not field_name.strip():
         raise ConfigSchemaError("A section name must be a nonempty string")
@@ -30,7 +34,7 @@ def nested_field(field_name):
             raise ConfigSchemaError("@nested_field requires a class")
         if "_nested_field_name" in vars(cls) or "_instance" in vars(cls):
             raise ConfigSchemaError(f"Conflicting decorators on {cls.__name__}")
-        cls._nested_field_name = field_name
+        setattr(cls, "_nested_field_name", field_name)
         return cls
 
     return decorator

@@ -5,7 +5,7 @@ from .SerializerIni import SerializerIni
 
 
 class SerializersFactory:
-    SUPPORTED_SERIALIZERS = [[SerializerIni, [".ini"]]]
+    SUPPORTED_SERIALIZERS = [(SerializerIni, (".ini",))]
 
     @classmethod
     def get_all_supported_extensions(cls):

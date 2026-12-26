@@ -11,7 +11,7 @@ from .errors import ConfigReadError, ConfigValueError, ConfigWriteError
 if os.name == "nt":
     from . import _permissions
 
-_locks = weakref.WeakValueDictionary()
+_locks: "weakref.WeakValueDictionary[str, threading.RLock]" = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 
 

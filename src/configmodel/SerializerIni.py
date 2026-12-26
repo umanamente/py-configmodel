@@ -1,6 +1,7 @@
 import configparser
 import os
 from contextlib import contextmanager
+from typing import Dict, Tuple
 
 from . import _ini_file
 from ._values import FieldCodec
@@ -41,7 +42,7 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
 
     @classmethod
     def _schema(cls, fields):
-        by_key = {}
+        by_key: Dict[Tuple[str, str], SerializerBase.FieldDefaultValue] = {}
         for field in fields:
             path = field.path
             for name in path:
@@ -163,7 +164,8 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
 
     def _commit_delayed_write(self):
         with self._lock:
-            updates = {k: v.value for k, v in self._cached_values.items() if v.is_dirty}
+            cache = self._cached_values or {}
+            updates = {k: v.value for k, v in cache.items() if v.is_dirty}
             if updates:
                 self._sync(updates)
 

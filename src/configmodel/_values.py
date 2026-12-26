@@ -1,7 +1,7 @@
 """Scalar conversions and validation at the INI boundary."""
 import configparser
 import math
-from typing import Union, get_args, get_origin
+from typing import Any, Union, get_args, get_origin
 
 from .errors import ConfigSchemaError, ConfigValueError
 from .FieldBase import FieldBase
@@ -15,7 +15,7 @@ class FieldCodec:
 
     def __init__(self, key, declaration, typed):
         self.label = f"[{key[0]}] {key[1]}"
-        self.field = getattr(declaration, "field", None) or FieldBase(
+        self.field = declaration.field or FieldBase(
             key[1], declaration.value
         )
         self.path = declaration.path
@@ -30,7 +30,7 @@ class FieldCodec:
         if self.field.validator is not None and not callable(self.field.validator):
             raise ConfigSchemaError(f"Invalid validator for {self.label}")
 
-        annotation = getattr(declaration, "annotation", None) if typed else None
+        annotation = declaration.annotation if typed else None
         args = get_args(annotation)
         optional = (get_origin(annotation) is Union or
                     type(annotation).__name__ == "UnionType") and type(None) in args
@@ -41,7 +41,7 @@ class FieldCodec:
         if annotation not in _SCALARS:
             raise ConfigSchemaError(f"Unsupported type for {self.label}")
         self.kind = annotation
-        has_default = getattr(declaration, "has_default", True)
+        has_default = declaration.has_default
         self.nullable = typed and (optional or (has_default and self.default is None))
         if typed and not has_default and not optional and self.kind is str:
             self.default = ""
@@ -60,7 +60,7 @@ class FieldCodec:
                     raise self._error("expected a finite float") from None
             if type(value) is not self.kind:
                 raise self._error(f"expected {self.kind.__name__}")
-            if self.kind is float and not math.isfinite(value):
+            if isinstance(value, float) and not math.isfinite(value):
                 raise self._error("expected a finite float")
         if value is not None and self.field.validator is not None:
             try:
@@ -79,6 +79,7 @@ class FieldCodec:
                 return self.validate(None)
             if text.startswith("@@"):
                 text = text[1:]
+        value: Any
         try:
             if self.kind is bool:
                 value = configparser.ConfigParser.BOOLEAN_STATES[text.lower()]

@@ -17,7 +17,7 @@ Activate it with ``source .venv/bin/activate`` on Linux or macOS, or
 and the tools::
 
     python -m pip install --upgrade pip
-    python -m pip install -e ".[testing]" build twine -r docs/requirements.txt
+    python -m pip install -e ".[testing]" build twine mypy ruff -r docs/requirements.txt
 
 Checks
 ------
@@ -26,6 +26,9 @@ Run the full suite with branch coverage::
 
     python -m coverage run -m pytest
     python -m coverage report
+    python -O -m pytest tests/test_model_binding.py tests/test_ini_persistence.py
+    python -m mypy --check-untyped-defs src/configmodel
+    python -m ruff check --isolated --select F,E4,E7,E9 src tests
 
 To run one test module without coverage, use
 ``python -m pytest tests/test_SerializerIni.py``. Add a regression test
