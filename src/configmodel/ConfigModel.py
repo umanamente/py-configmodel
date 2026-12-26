@@ -1,9 +1,10 @@
 """Bind declarative configuration classes to independent trees of fields."""
 import copy
 import inspect
+import os
 import sys
 from enum import Enum
-from typing import ClassVar, NamedTuple, Optional, get_origin
+from typing import Any, ClassVar, Dict, NamedTuple, Optional, Tuple, Union, get_origin
 
 from configmodel.errors import ConfigSchemaError
 from configmodel.FieldBase import FieldBase
@@ -44,6 +45,8 @@ class _Declaration(NamedTuple):
 
     def section_name(self, name):
         section = self.value
+        if not isinstance(section, type):
+            raise ConfigSchemaError(f"Invalid section {name!r}")
         alias = vars(section).get("_nested_field_name")
         if alias is not None:
             return alias
@@ -56,7 +59,7 @@ class _Declaration(NamedTuple):
 
 def _declarations(model):
     """Merge declarations in MRO order without invoking user descriptors."""
-    members = {}
+    members: Dict[str, _Declaration] = {}
     for base in reversed(model.__mro__):
         if base in (object, ConfigModel):
             continue
@@ -95,7 +98,7 @@ class FieldInstance:
         self.parent_field = parent
         self.serializer = serializer
         self.name = name
-        self.definition = None
+        self.definition: Any = None
         self.annotation = None
         self.has_default = False
         self._implicit_empty = False
@@ -142,11 +145,9 @@ class FieldInstance:
         # Preserve the old serializer contract without erasing the difference
         # between an annotation alone, an explicit None and a literal "".
         value = "" if self._implicit_empty else self.definition.default_value
-        default = SerializerBase.FieldDefaultValue(self.get_path(), value)
-        default.annotation = self.annotation
-        default.field = self.definition
-        default.has_default = self.has_default
-        return default
+        return SerializerBase.FieldDefaultValue(
+            self.get_path(), value, self.annotation, self.definition, self.has_default
+        )
 
 
 class MetaConfigModel(type):
@@ -171,7 +172,8 @@ class MetaConfigModel(type):
 class ConfigModel(metaclass=MetaConfigModel):
     """A configuration rooted in a file, or a detached in-memory model."""
 
-    def __init__(self, filename=None, *, strict=False, **options):
+    def __init__(self, filename: Optional[Union[str, os.PathLike]] = None, *,
+                 strict: bool = False, **options: Any) -> None:
         cls = type(self)
         if self._get_instance() is not None or "_nested_field_name" in vars(cls):
             raise ConfigSchemaError(f"Cannot instantiate decorated model {cls.__name__}")
@@ -243,7 +245,7 @@ class ConfigModel(metaclass=MetaConfigModel):
         templates = {
             type(item.value) for item in members.values() if isinstance(item.value, ConfigModel)
         }
-        names = {}
+        names: Dict[Tuple[str, bool], str] = {}
         for name, member in members.items():
             value = member.value
             field = FieldInstance(parent, name, parent.serializer)

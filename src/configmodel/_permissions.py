@@ -7,8 +7,12 @@ import ctypes
 import msvcrt
 import os
 import secrets
+import sys
 from ctypes import POINTER, byref
 from ctypes.wintypes import BOOL, DWORD, LPCWSTR, LPVOID, WORD
+
+if sys.platform != "win32":
+    raise ImportError("Windows file permissions require Win32")
 
 _api = ctypes.WinDLL("advapi32", use_last_error=True)
 _api.GetFileSecurityW.argtypes = [LPCWSTR, DWORD, LPVOID, DWORD, POINTER(DWORD)]

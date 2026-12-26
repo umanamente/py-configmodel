@@ -1,133 +1,247 @@
-.. image:: https://img.shields.io/pypi/v/ConfigModel?color=0285f7
+.. image:: https://img.shields.io/pypi/v/ConfigModel
    :target: https://pypi.org/project/ConfigModel/
    :alt: PyPI
 
 .. image:: https://readthedocs.org/projects/py-configmodel/badge/?version=latest
-   :target: https://py-configmodel.readthedocs.io/en/latest/?badge=latest
+   :target: https://py-configmodel.readthedocs.io/en/latest/
    :alt: Documentation
 
-.. image:: https://coveralls.io/repos/github/umanamente/py-configmodel/badge.svg?branch=master
-   :target: https://coveralls.io/github/umanamente/py-configmodel?branch=master
-    :alt: Coverall
-
-.. image:: https://api.codeclimate.com/v1/badges/1e4b075c05609361d010/test_coverage
-   :target: https://codeclimate.com/github/umanamente/py-configmodel/test_coverage
-   :alt: Code Climate
-
-.. image:: https://codecov.io/github/umanamente/py-configmodel/graph/badge.svg?token=Z9NU7133FP
+.. image:: https://codecov.io/github/umanamente/py-configmodel/graph/badge.svg
    :target: https://codecov.io/github/umanamente/py-configmodel
-   :alt: CodeCov
+   :alt: Codecov
 
 ===========
 ConfigModel
 ===========
 
-**ConfigModel** is a Python package that allows you create a config for your
-project quickly and easily.
+Define settings as Python attributes, keep them in an editable INI file and
+use the same types after restarting your application. ConfigModel supports
+Python 3.8 and newer and uses only the standard library at runtime.
 
+Quick start
+-----------
 
+Install a published release with ``python -m pip install ConfigModel``.
+For the examples on the development branch, check out ``develop`` and run
+``python -m pip install .`` in the repository. The features described here
+include changes made after 0.2.1. Run this example in an empty directory.
 
-:?: But why should I use **ConfigModel** instead of just using `configparser`?
+.. code-block:: python
 
+    from pathlib import Path
+    from configmodel import ConfigModel
 
-ConfigModel offers several key advantages over the standard `configparser`:
+    class AppConfig(ConfigModel):
+        dark_mode = False
 
-- **Intellisense bonus**: Your IDE will be able to autocomplete your config parameters, since they are defined as class attributes.
+        class AccountInfo:
+            username: str = "guest"
+            refresh_seconds: int = 60
 
-- **Structured Configuration**: Define configurations as nested Python classes, allowing for clear, hierarchical organization.
+    path = Path("app.ini")
+    cfg = AppConfig(path)
+    cfg.AccountInfo.refresh_seconds = 30
 
-- **Default Values**: Specify default values within class definitions, ensuring consistency and allowing to generate "distro" configs.
+    assert AppConfig(path).AccountInfo.refresh_seconds == 30
+    assert AppConfig(path).dark_mode is False
 
-- **Automatic File Generation**: Automatically generate configuration files from class definitions, saving time and reducing manual errors.
+Opening a writable configuration creates the file and fills in missing
+defaults. Each assignment saves immediately. Here is the resulting ``app.ini``.
 
+.. code-block:: ini
 
+    [Global]
+    dark_mode = False
 
-Example
-=======
+    [account_info]
+    username = guest
+    refresh_seconds = 30
 
-Here is a quick example of how to use **ConfigModel**.
+Choosing a binding
+------------------
 
-First, define a config for your app:
+Use ``AppConfig(path)`` for independent files. Relative paths are fixed
+against the working directory at construction. Use a string or a ``Path``
+ending in ``.ini`` (any case) in an existing directory. ``AppConfig()``
+without a path creates a detached instance that does no file I/O.
+
+For a module-wide configuration, decorate the root class.
 
 .. code-block:: python
 
     from configmodel import ConfigModel, config_file, nested_field
 
-    # ============================
-    # define a config for your app
-    # ============================
-    @config_file("config.ini")
-    class AppConfig(ConfigModel):
-        color_scheme = "dark"
-        font_size = 12
+    @config_file("client.ini", strict=True)
+    class Client(ConfigModel):
+        @nested_field("server")
+        class Connection:
+            host = "localhost"
+            port = 8080
 
-        class AccountInfo(ConfigModel):
-            username = "guest"
-            password = ""
-            last_login = ""
+    Client.Connection.port = 8443
+    assert Client.Connection.port == 8443
 
-        class GoogleApi(ConfigModel):
-            client_id = "<put your client id here>"
-            secret = "<put your secret here>"
+The decorator opens the file beside the defining module at class definition
+time, often during import. Access the class directly. Both APIs accept
+absolute paths and the same options. With ``read_only=True``, missing keys
+use in-memory defaults, no file is created or rewritten and writes fail.
 
-        photos_api = GoogleApi()
-        maps_api = GoogleApi()
+Mapping Python names to INI
+---------------------------
 
+* Root fields go in ``[Global]``. An inner class such as ``AccountInfo``
+  becomes ``[account_info]``. It can inherit from ``ConfigModel`` or be a
+  plain class. Plain sections supply declarations without running constructors.
+* Use ``@nested_field("server")`` to choose a section name. Further levels
+  become dotted keys. For example, ``Client.Connection.Proxy.host`` would
+  map to ``proxy.host`` in ``[server]``.
+* Section names are case-sensitive. Option names are case-insensitive and
+  written in lowercase. ``Global`` and ``DEFAULT`` are reserved section names.
+  Duplicate addresses and recursive sections are rejected.
+* Inherited fields are included. Private names beginning with ``_``, methods,
+  properties and ``ClassVar`` annotations are ignored. Set ``strict=True`` to
+  reject assignments to undeclared public attributes, including in nested
+  sections. Otherwise, these attributes live only in memory.
 
-Then, use your config:
+Reuse a ``ConfigModel`` subclass for independent sections. These two
+instances create ``[photos]`` and ``[maps]``.
 
 .. code-block:: python
 
-    # ============================
-    # use your config
-    # ============================
-    def main():
-        # get config parameter
-        print(AppConfig.AccountInfo.username)
-        # set config parameters
-        AppConfig.AccountInfo.last_login = "2024-01-01"
-        AppConfig.photos_api.client_id = "1234"
-        AppConfig.maps_api.client_id = "5678"
+    from configmodel import ConfigModel
 
+    class Service(ConfigModel):
+        endpoint = "https://example.com"
 
-It will create a config file ``config.ini`` with the following content:
+    class Services(ConfigModel):
+        photos = Service()
+        maps = Service()
 
-.. code-block:: ini
+    services = Services("services.ini")
+    services.photos.endpoint = "https://example.com/photos"
 
-    [Global]
-    color_scheme = dark
-    font_size = 12
+Types and missing values
+------------------------
 
-    [account_info]
-    username = guest
-    password =
-    last_login = 2024-01-01
+Use ``str``, ``bool``, ``int`` or ``float``. An explicit annotation takes
+precedence over the type inferred from a default. Assign Python values of
+the declared type. For example, set ``cfg.dark_mode = False``.
+A float accepts integers but must be finite. Boolean input from INI or the
+environment accepts ``true/false``, ``yes/no``, ``on/off`` and ``1/0``,
+ignoring case.
 
-    [photos_api]
-    client_id = 1234
-    secret = <put your secret here>
+* A bare ``name: str`` defaults to the empty string. An ``int``, ``float`` or
+  ``bool`` without a default needs a value in the file or environment.
+* ``Optional[T]`` or an explicit ``None`` default permits ``None``. A missing
+  nullable field without a concrete default reads as ``None``. An empty INI
+  string remains distinct from ``None`` for nullable text.
+* Assigning ``None`` stores ``@none``. In nullable text fields, double the
+  first ``@`` when editing a literal starting with that character. For example,
+  ``@@none`` means the string ``"@none"``. Python assignments escape it
+  automatically. Environment values do not use this escape convention.
 
-    [maps_api]
-    client_id = 5678
-    secret = <put your secret here>
+Field options and secrets
+-------------------------
 
+.. code-block:: python
 
+    from typing import Optional
+    from configmodel import ConfigModel, field
 
+    class WebApp(ConfigModel):
+        port: int = field(
+            8080, name="http_port", env="WEBAPP_PORT",
+            validator=lambda n: 1 <= n <= 65535,
+        )
+        token: Optional[str] = field(env="WEBAPP_TOKEN", secret=True)
+        title: str = field("Dashboard", required=True)
 
-Note that
+    app = WebApp("web.ini")
 
-#. You can specify config file name with ``@config_file`` decorator.
-#. Section names (``[account_password]``) of nested classes are automatically generated from class names, if no instances of this class are created.
-#. You can reuse nested classes (``GoogleApi``) in different places of your config.
+``field()`` can rename an option, set a fallback or validate values.
+``required=True`` rejects ``None`` and empty strings. A validator receives a
+non-null converted value and must return a truthy result to accept it.
 
+The named environment variable takes precedence over the INI value, which
+takes precedence over the model default. An override is never copied to
+disk. An override blocks assignments to an otherwise writable field
+with ``ConfigConflictError``.
 
+``secret=True`` makes a field read-only and omits it from generated files.
+Existing INI secrets remain readable and stored as plain text. Supply
+sensitive values through the environment and keep them out of source code.
 
-Installation
-============
+Grouped updates, reloads and templates
+--------------------------------------
 
-You can install **ConfigModel** using ``pip``:
+Continue the quick start with its ``cfg`` instance and ``AppConfig`` class.
 
-.. code-block:: bash
+.. code-block:: python
 
-    pip install ConfigModel
+    from configmodel import batch, close, flush, reload, write_template
 
+    with batch(cfg):
+        cfg.dark_mode = True
+        cfg.AccountInfo.username = "sam"
+
+    reload(cfg)
+    assert cfg.AccountInfo.username == "sam"
+    write_template(AppConfig, "app.example.ini")
+    flush(cfg)
+    close(cfg)
+
+* ``batch`` saves once on successful exit and rolls back if the block raises.
+  It holds the file lock during the block, so keep it short and avoid
+  waiting for other threads that might use the same configuration.
+* ``reload`` refreshes file and environment values without writing. It
+  refuses to discard pending edits.
+* ``flush`` completes pending writes. ``close`` also prevents further writes.
+  These four functions accept a bound instance or decorated root class.
+  Finish any batch before calling ``reload``, ``flush`` or ``close``.
+* ``write_template`` creates a new file from defaults without secrets or
+  overrides. Required fields without defaults appear blank. This operation
+  needs hard link support and never overwrites an existing file.
+
+Persistence and errors
+----------------------
+
+Opening a complete file leaves its bytes intact. Each save merges changes
+with the latest file, retaining unrelated options. A rewrite normalizes
+formatting and drops comments. Values that cannot survive an INI round
+trip, such as text with significant leading spaces, are rejected.
+
+ConfigModel checks a temporary file in the same directory before replacing
+the original. Failed synchronous writes leave the previous file and cached
+values intact. Bindings to the same path coordinate writes across threads
+within one process. Coordinate separate processes and external writers
+yourself. Other bindings retain their cached values until refreshed.
+
+Replacement preserves POSIX mode and ownership. On Windows the writer
+checks the owner and discretionary access rules before saving an existing
+file. Use a directory with appropriate permissions. Do not rely on
+replacement preserving hard links, extended attributes or alternate streams.
+
+Catch ``ConfigError`` or one of its subclasses. Invalid declarations raise
+``ConfigSchemaError`` and invalid data raises ``ConfigValueError``. Loading
+and saving can raise ``ConfigReadError`` and ``ConfigWriteError``.
+Conflicting updates raise ``ConfigConflictError``. Unknown assignments in
+strict mode raise ``AttributeError``.
+
+Migrating from 0.2.1
+--------------------
+
+Back up your INI and open it with ``read_only=True`` before enabling writes.
+
+#. Files must be UTF-8 unless you specify another encoding. Use the actual
+   encoding of a legacy file, for example ``encoding="cp1252"``, or convert
+   a copy to UTF-8.
+#. Replace comparisons against strings like ``"False"`` with typed checks.
+   ``typed=False`` retains legacy string reads from INI. Python defaults
+   and assignments may still have their original types in that mode.
+#. Fill missing numeric and boolean fields or declare defaults. Review
+   explicit ``None`` defaults and escape literal ``@none`` in nullable fields.
+#. Percent signs are literal by default. Set ``interpolation=True`` for
+   existing ``%(name)s`` references. In that mode use ``%%`` for a literal
+   percent sign.
+#. Check aliases for collisions after lowercasing option names. An INI key
+   such as ``api_key`` now supplies the value of a field named ``API_KEY``.

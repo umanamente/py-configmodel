@@ -3,11 +3,12 @@ import atexit
 import math
 import threading
 from time import monotonic
+from typing import Set
 
 
 # Keep only live timers. Registering a bound atexit handler for every timer
 # would retain all completed timers for the lifetime of the process.
-_timers = set()
+_timers: Set["InterruptibleTimer"] = set()
 _timers_lock = threading.Lock()
 
 

@@ -1,43 +1,21 @@
-# -*- coding: utf-8 -*-
 import configparser
 import os
-import random
-import string
 import tempfile
 import unittest
 
-from configmodel import config_file, ConfigModel
+from configmodel import ConfigModel, config_file
 from configmodel.SerializerIni import SerializerIni
 
 
 class TestSerializerIni(unittest.TestCase):
     def setUp(self):
         super().setUp()
-        # get temporary directory
-        self._temp_dir = tempfile.TemporaryDirectory(prefix="test_SerializerIni_")
-
-    def tearDown(self):
-        super().tearDown()
-        # delete temporary directory
-        self._temp_dir.cleanup()
-
-    def _get_temp_file(self, suffix=".ini"):
-        """
-        Generate unique file name in temporary directory.
-        It is guaranteed that the file does not exist.
-
-        :return: Full path to file
-        """
-        for _ in range(10):
-            rand_str = ''.join(random.choices(string.ascii_uppercase + string.digits, k=10))
-            filename = rand_str + suffix
-            full_path = os.path.join(self._temp_dir.name, filename)
-            if not os.path.isfile(full_path):
-                return full_path
-        raise Exception("Could not generate unique file name")
+        directory = tempfile.TemporaryDirectory(prefix="test_SerializerIni_")
+        self.addCleanup(directory.cleanup)
+        self.filename = os.path.join(directory.name, "settings.ini")
 
     def test_file_creation(self):
-        filename = self._get_temp_file()
+        filename = self.filename
 
         @config_file(filename)
         class StaticConfig(ConfigModel):
@@ -47,7 +25,7 @@ class TestSerializerIni(unittest.TestCase):
 
         # parse file and check that it contains correct values
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         self.assertTrue(parser.has_section(SerializerIni.DEFAULT_SECTION))
         self.assertTrue(parser.has_option(SerializerIni.DEFAULT_SECTION, "product_key"))
         self.assertEqual("1234", parser[SerializerIni.DEFAULT_SECTION]["product_key"])
@@ -59,10 +37,10 @@ class TestSerializerIni(unittest.TestCase):
         secret = zzzz
         [api_key]
         client_id = 8298
-        secret = 98297821       
+        secret = 98297821
         """
-        filename = self._get_temp_file()
-        with open(filename, "w") as f:
+        filename = self.filename
+        with open(filename, "w", encoding="utf-8") as f:
             f.write(ini_content)
 
         @config_file(filename)
@@ -79,7 +57,7 @@ class TestSerializerIni(unittest.TestCase):
 
         # parse file and check that existing values are preserved and new values are added
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         self.assertTrue(parser.has_section(SerializerIni.DEFAULT_SECTION))
         self.assertTrue(parser.has_option(SerializerIni.DEFAULT_SECTION, "product_key"))
         self.assertEqual("9810347", parser[SerializerIni.DEFAULT_SECTION]["product_key"])
@@ -116,7 +94,7 @@ class TestSerializerIni(unittest.TestCase):
 
         # check that values are written to file
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         self.assertTrue(parser.has_section(SerializerIni.DEFAULT_SECTION))
         self.assertTrue(parser.has_option(SerializerIni.DEFAULT_SECTION, "product_key"))
         self.assertEqual("5678", parser[SerializerIni.DEFAULT_SECTION]["product_key"])
@@ -132,7 +110,7 @@ class TestSerializerIni(unittest.TestCase):
             User changes INI file while the application is running,
             ConfigModel shouldn't freak out.
         """
-        filename = self._get_temp_file()
+        filename = self.filename
 
         @config_file(filename)
         class StaticConfig(ConfigModel):
@@ -149,14 +127,14 @@ class TestSerializerIni(unittest.TestCase):
         # at this point the ini file is created and contains default values
         # let's change it
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         # change value
         parser[SerializerIni.DEFAULT_SECTION]["product_key"] = "changed value"
         # add new section
         parser["new_section"] = {}
         parser["new_section"]["new_parameter"] = "new value"
 
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             parser.write(f)
 
         # change some config values in the application
@@ -165,7 +143,7 @@ class TestSerializerIni(unittest.TestCase):
 
         # check that user values were not overwritten, and application values were written to file
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         self.assertTrue(parser.has_section(SerializerIni.DEFAULT_SECTION))
         self.assertTrue(parser.has_option(SerializerIni.DEFAULT_SECTION, "product_key"))
         self.assertEqual("changed value", parser[SerializerIni.DEFAULT_SECTION]["product_key"])
@@ -184,7 +162,7 @@ class TestSerializerIni(unittest.TestCase):
             User removes INI section while the application is running,
             ConfigModel shouldn't freak out.
         """
-        filename = self._get_temp_file()
+        filename = self.filename
 
         @config_file(filename)
         class StaticConfig(ConfigModel):
@@ -200,9 +178,8 @@ class TestSerializerIni(unittest.TestCase):
 
         # at this point the ini file is created and contains default values
         # let's clear it
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             f.write("")
-            f.close()
 
         # change some config values in the application
         StaticConfig.secret = "777777777"
@@ -210,7 +187,7 @@ class TestSerializerIni(unittest.TestCase):
 
         # check that user values were not overwritten, and application values were written to file
         parser = configparser.ConfigParser()
-        parser.read(filename)
+        parser.read(filename, encoding="utf-8")
         self.assertTrue(parser.has_section(SerializerIni.DEFAULT_SECTION))
         self.assertTrue(parser.has_section("api_key"))
         self.assertTrue(parser.has_option("api_key", "secret"))
@@ -223,7 +200,7 @@ class TestSerializerIni(unittest.TestCase):
         """
         Test that ConfigModel raises exception if parameter name is invalid
         """
-        filename = self._get_temp_file()
+        filename = self.filename
 
         class AppConfig(ConfigModel):
             product_key = "1234"
@@ -232,9 +209,9 @@ class TestSerializerIni(unittest.TestCase):
         app_config = AppConfig(filename)
         serializer = app_config._serializer
 
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ValueError, "path is empty"):
             serializer.get_value([])
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ValueError, "path is empty"):
             serializer.set_value([], "value")
 
 
