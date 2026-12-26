@@ -72,10 +72,10 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
             return field.validate(field.default)
         try:
             raw = ini.get(section, option)
-        except configparser.Error as error:
+        except configparser.Error:
             raise ConfigReadError(
                 f"Cannot resolve {field.label} in {self.filename!r}"
-            ) from error
+            ) from None
         if not self.typed:
             if key in supplied and str(supplied[key]) == raw:
                 return field.validate(supplied[key])

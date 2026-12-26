@@ -33,7 +33,10 @@ def load(filename, encoding, interpolation):
             return parser, False
         with stream:
             parser.read_file(stream)
-    except (OSError, UnicodeError, LookupError, configparser.Error) as error:
+    except (UnicodeError, configparser.Error):
+        # Parser errors can include the complete offending line, including secrets.
+        raise ConfigReadError(f"Invalid INI or encoding in {filename!r}") from None
+    except (OSError, LookupError) as error:
         raise ConfigReadError(f"Cannot read configuration {filename!r}") from error
     return parser, True
 
@@ -80,7 +83,9 @@ def replace(filename, parser, encoding):
             os.chmod(tmp, stat.S_IMODE(original.st_mode))
         os.replace(tmp, filename)
         tmp = None
-    except (OSError, UnicodeError, LookupError, configparser.Error) as error:
+    except (UnicodeError, configparser.Error):
+        raise ConfigWriteError(f"Cannot encode configuration {filename!r}") from None
+    except (OSError, LookupError) as error:
         raise ConfigWriteError(f"Cannot save configuration {filename!r}") from error
     finally:
         if tmp is not None:

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import configparser
+import threading
+import traceback
 from typing import Optional
 
 import pytest
 
 from configmodel import (
-    ConfigConflictError, ConfigModel, ConfigSchemaError, ConfigValueError,
+    ConfigConflictError, ConfigModel, ConfigReadError, ConfigSchemaError, ConfigValueError,
     ConfigWriteError, config_file, field,
 )
 
@@ -162,3 +164,45 @@ def test_read_only_does_not_write_missing_keys(tmp_path):
     with pytest.raises(ConfigWriteError):
         settings.maxCount = 10
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("section", ["[Global]\n", ""])
+def test_malformed_ini_does_not_expose_input_in_traceback(tmp_path, section):
+    class Credentials(ConfigModel):
+        token: str = field(secret=True)
+
+    path = tmp_path / "app.ini"
+    path.write_text(section + "token = hidden-marker%(missing)s\n", encoding="utf-8")
+    with pytest.raises(ConfigReadError) as failure:
+        Credentials(path, interpolation=True)
+    assert "hidden-marker" not in "".join(traceback.format_exception(
+        failure.type, failure.value, failure.tb
+    ))
+
+
+def test_metadata_without_default_does_not_make_int_nullable(tmp_path, monkeypatch):
+    class Positive:
+        def __init__(self):
+            self.lock = threading.Lock()
+
+        def __call__(self, value):
+            with self.lock:
+                return value > 0
+
+    class Options(ConfigModel):
+        count: int = field(env="TEST_COUNT", validator=Positive())
+
+    monkeypatch.delenv("TEST_COUNT", raising=False)
+    path = tmp_path / "app.ini"
+    with pytest.raises(ConfigValueError):
+        Options(path)
+    path.write_bytes(b"[Global]\ncount = 4\n")
+    app = Options(path)
+    assert app.count == 4
+    with pytest.raises(ConfigValueError):
+        app.count = None
+
+
+def test_float_overflow_is_a_validation_error(tmp_path):
+    with pytest.raises(ConfigValueError, match="threshold"):
+        App(tmp_path / "app.ini").threshold = 10 ** 10000

@@ -54,7 +54,10 @@ class FieldCodec:
             raise self._error("a value is required")
         if self.typed and not (self.nullable and value is None):
             if self.kind is float and type(value) is int:
-                value = float(value)
+                try:
+                    value = float(value)
+                except OverflowError:
+                    raise self._error("expected a finite float") from None
             if type(value) is not self.kind:
                 raise self._error(f"expected {self.kind.__name__}")
             if self.kind is float and not math.isfinite(value):

@@ -105,7 +105,9 @@ class FieldInstance:
         self.annotation = member.annotation
         self.has_default = value is not _MISSING
         if isinstance(value, FieldBase):
-            self.definition = copy.deepcopy(value)
+            self.definition = copy.copy(value)
+            self.has_default = value.has_default
+            self._implicit_empty = not value.has_default
             if value.name is not None:
                 self.name = value.name
         elif value is _MISSING or value is None:
