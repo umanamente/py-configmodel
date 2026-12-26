@@ -44,7 +44,7 @@ def load(filename, encoding, interpolation):
     return parser, True
 
 
-def replace(filename, parser, encoding):
+def replace(filename, parser, encoding, *, create_only=False):
     """Leave the original intact until a complete replacement is ready."""
     tmp = None
     try:
@@ -52,6 +52,8 @@ def replace(filename, parser, encoding):
             original = os.stat(filename)
         except FileNotFoundError:
             original = None
+        if create_only and original is not None:
+            raise FileExistsError(filename)
         if original is not None and not os.access(filename, os.W_OK):
             raise PermissionError(filename)
         copy_acl = os.name == "nt" and original is not None
@@ -91,8 +93,12 @@ def replace(filename, parser, encoding):
                 if owner != (created.st_uid, created.st_gid):
                     os.chown(tmp, *owner)
             os.chmod(tmp, stat.S_IMODE(original.st_mode))
-        os.replace(tmp, filename)
-        tmp = None
+        if create_only:
+            # Publish the completed template only if the destination is still free.
+            os.link(tmp, filename)
+        else:
+            os.replace(tmp, filename)
+            tmp = None
     except (UnicodeError, configparser.Error):
         raise ConfigWriteError(f"Cannot encode configuration {filename!r}") from None
     except (OSError, LookupError) as error:

@@ -12,6 +12,7 @@ from .errors import (
     ConfigWriteError,
 )
 from .FieldBase import field
+from .operations import batch, close, flush, reload, write_template
 
 try:
     __version__ = version("ConfigModel")
@@ -20,6 +21,7 @@ except PackageNotFoundError:
 
 __all__ = [
     "ConfigModel", "config_file", "nested_field", "field",
+    "batch", "close", "flush", "reload", "write_template",
     "ConfigError", "ConfigConflictError", "ConfigReadError",
     "ConfigSchemaError", "ConfigValueError", "ConfigWriteError",
 ]
