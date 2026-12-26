@@ -1,0 +1,3 @@
+include AUTHORS.rst CHANGELOG.md CONTRIBUTING.rst .coveragerc
+recursive-include tests *.py
+include docs/*.rst docs/conf.py docs/Makefile docs/requirements.txt
