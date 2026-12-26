@@ -1,22 +1,25 @@
-import sys
+"""Declarative INI settings with per-file models and static bindings."""
+from importlib.metadata import PackageNotFoundError, version
 
-if sys.version_info[:2] >= (3, 8):
-    # TODO: Import directly (no need for conditional) when `python_requires = >= 3.8`
-    from importlib.metadata import PackageNotFoundError, version  # pragma: no cover
-else:
-    from importlib_metadata import PackageNotFoundError, version  # pragma: no cover
-
-try:
-    # Change here if project is renamed and does not equal the package name
-    dist_name = "ConfigModel"
-    __version__ = version(dist_name)
-except PackageNotFoundError:  # pragma: no cover
-    __version__ = "unknown"
-finally:
-    del version, PackageNotFoundError
-
-# list submodules to be imported when using `from configmodel import *`
 from .ConfigModel import ConfigModel
 from .Decorators import config_file, nested_field
+from .errors import (
+    ConfigConflictError,
+    ConfigError,
+    ConfigReadError,
+    ConfigSchemaError,
+    ConfigValueError,
+    ConfigWriteError,
+)
+from .FieldBase import field
 
-__all__ = ["ConfigModel", "config_file", "nested_field"]
+try:
+    __version__ = version("ConfigModel")
+except PackageNotFoundError:
+    __version__ = "unknown"
+
+__all__ = [
+    "ConfigModel", "config_file", "nested_field", "field",
+    "ConfigError", "ConfigConflictError", "ConfigReadError",
+    "ConfigSchemaError", "ConfigValueError", "ConfigWriteError",
+]

@@ -106,7 +106,8 @@ class FieldInstance:
         self.has_default = value is not _MISSING
         if isinstance(value, FieldBase):
             self.definition = copy.deepcopy(value)
-            self.name = value.name
+            if value.name is not None:
+                self.name = value.name
         elif value is _MISSING or value is None:
             self.definition = FieldBase(self.name, None)
             self._implicit_empty = True

@@ -2,7 +2,10 @@ import configparser
 import os
 
 from . import _ini_file
-from .errors import ConfigReadError, ConfigSchemaError, ConfigValueError, ConfigWriteError
+from ._values import FieldCodec
+from .errors import (
+    ConfigConflictError, ConfigReadError, ConfigSchemaError, ConfigValueError, ConfigWriteError,
+)
 from .MixinCachedValues import MixinCachedValues
 from .MixinDelayedWrite import MixinDelayedWrite
 from .SerializerBase import SerializerBase
@@ -20,10 +23,11 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
         self._fields = {}
         self.configure()
 
-    def configure(self, *, encoding="utf-8", interpolation=False, read_only=False):
+    def configure(self, *, encoding="utf-8", interpolation=False, read_only=False, typed=True):
         self.encoding = encoding
         self.interpolation = interpolation
         self.read_only = read_only
+        self.typed = typed
 
     @classmethod
     def _cache_key(cls, path):
@@ -54,8 +58,32 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
 
     def write_default_values_from_model(self, default_values):
         with self._lock:
-            self._fields = self._schema(default_values)
+            self._fields = {
+                key: FieldCodec(key, field, self.typed)
+                for key, field in self._schema(default_values).items()
+            }
             self._sync({})
+
+    def _value(self, ini, key, field, supplied):
+        section, option = key
+        if field.env is not None and field.env in os.environ:
+            return field.decode(os.environ[field.env], environment=True)
+        if not ini.has_option(section, option):
+            return field.validate(field.default)
+        try:
+            raw = ini.get(section, option)
+        except configparser.Error as error:
+            raise ConfigReadError(
+                f"Cannot resolve {field.label} in {self.filename!r}"
+            ) from error
+        if not self.typed:
+            if key in supplied and str(supplied[key]) == raw:
+                return field.validate(supplied[key])
+            if self._cached_values and key in self._cached_values:
+                old = self._cached_values[key].value
+                if str(old) == raw:
+                    return field.validate(old)
+        return field.decode(raw)
 
     def _sync(self, updates):
         """Apply only local edits to the latest file, then publish a clean snapshot."""
@@ -64,35 +92,32 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
         supplied = {}
         for key, field in self._fields.items():
             section, option = key
+            overridden = field.env is not None and field.env in os.environ
+            if overridden and key in updates:
+                raise ConfigConflictError(f"Environment overrides {field.label}")
+            if overridden:
+                continue
             if not ini.has_section(section):
                 ini.add_section(section)
-                changed = True
-            if key in updates or not ini.has_option(section, option):
-                value = updates.get(key, field.value)
+            if field.secret or (key not in updates and ini.has_option(section, option)):
+                continue
+            value = updates[key] if key in updates else field.validate(field.default)
+            if key not in updates and value is None:
+                continue
+            encoded = field.encode(value)
+            if ini.get(section, option, raw=True, fallback=None) != encoded:
                 try:
-                    ini.set(section, option, str(value))
-                except (ValueError, configparser.Error) as error:
-                    raise ConfigValueError(f"Invalid value for [{section}] {option}") from error
-                supplied[key] = value
+                    ini.set(section, option, encoded)
+                except (ValueError, configparser.Error):
+                    raise ConfigValueError(f"Invalid value for {field.label}") from None
                 changed = True
+            supplied[key] = value
 
         # Build the cache from the model, never from every key in the input file.
         # Resolve DEFAULT and interpolations only after all sections are present.
         snapshot = {}
         for key, field in self._fields.items():
-            section, option = key
-            try:
-                value = ini.get(section, option)
-            except configparser.Error as error:
-                raise ConfigReadError(
-                    f"Cannot resolve [{section}] {option} in {self.filename!r}"
-                ) from error
-            if key in supplied and str(supplied[key]) == value:
-                value = supplied[key]
-            elif self._cached_values and key in self._cached_values:
-                old = self._cached_values[key].value
-                if str(old) == value:
-                    value = old
+            value = self._value(ini, key, field, supplied)
             snapshot[key] = self.CachedValue(field.path, value)
 
         if changed and not self.read_only:
@@ -112,6 +137,12 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
                 raise ConfigWriteError(f"Read-only configuration {self.filename!r}")
             if key not in self._fields:
                 raise ConfigSchemaError(f"Unknown field {path!r}")
+            field = self._fields[key]
+            if field.secret:
+                raise ConfigWriteError(f"Cannot persist sensitive field {field.label}")
+            if field.env is not None and field.env in os.environ:
+                raise ConfigConflictError(f"Environment overrides {field.label}")
+            value = field.validate(value)
             if self._delayed_write_enabled and self._delay_seconds > 0:
                 self.set_cached_value(path, value)
                 self._restart_delayed_timer()
