@@ -19,7 +19,7 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
         SerializerBase.__init__(self, os.path.realpath(os.fsdecode(filename)))
         MixinCachedValues.__init__(self)
         self._lock = _ini_file.path_lock(self.filename)
-        MixinDelayedWrite.__init__(self, delayed_write_enabled=False)
+        MixinDelayedWrite.__init__(self, delayed_write_enabled=False, write_lock=self._lock)
         self._fields = {}
         self.configure()
 
@@ -133,6 +133,7 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
     def set_value(self, path, value):
         key = self._cache_key(path)
         with self._lock:
+            self._check_write_open()
             if self.read_only:
                 raise ConfigWriteError(f"Read-only configuration {self.filename!r}")
             if key not in self._fields:
@@ -144,8 +145,8 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
                 raise ConfigConflictError(f"Environment overrides {field.label}")
             value = field.validate(value)
             if self._delayed_write_enabled and self._delay_seconds > 0:
-                self.set_cached_value(path, value)
                 self._restart_delayed_timer()
+                self.set_cached_value(path, value)
             else:
                 self._sync({key: value})
 

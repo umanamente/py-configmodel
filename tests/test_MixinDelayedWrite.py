@@ -1,103 +1,142 @@
 # -*- coding: utf-8 -*-
-import time
+import configparser
+import gc
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
 import unittest
+import weakref
+from unittest.mock import Mock
 
+import configmodel
+from configmodel import ConfigModel
 from configmodel.MixinDelayedWrite import MixinDelayedWrite
 
 
-def ms(milliseconds):
-    """
-    Convert milliseconds to seconds
-    """
-    return milliseconds / 1000
-
-
-class MockMixinDelayedWrite(MixinDelayedWrite):
-    DEFAULT_DELAY_SECONDS = 0.1
-
-    def __init__(self, delayed_write_enabled=True, delay_seconds=DEFAULT_DELAY_SECONDS):
-        MixinDelayedWrite.__init__(
-            self,
-            delayed_write_enabled=delayed_write_enabled,
-            delay_seconds=delay_seconds
-        )
-        self.timer_fired_at = None
-
-    def _commit_delayed_write(self):
-        self.timer_fired_at = time.time()
-
-
 class TestMixinDelayedWrite(unittest.TestCase):
+    def setUp(self):
+        self.lock = threading.RLock()
+        self.writer = MixinDelayedWrite(True, 60, write_lock=self.lock)
+        self.commit = self.writer._commit_delayed_write = Mock()
 
-    def test_delayed_write(self):
-        """
-        Test that delayed write works
-        """
-        mixin_delayed_write = MockMixinDelayedWrite(delayed_write_enabled=False)
-        # change parameters
-        expected_delay = ms(200)
-        mixin_delayed_write._set_delayed_write(True, delay_seconds=expected_delay)
-        # start timer
-        start_time = time.time()
-        mixin_delayed_write._restart_delayed_timer()
-        # delay a bit
-        time.sleep(ms(50))
-        # check that timer was not fired
-        self.assertIsNone(mixin_delayed_write.timer_fired_at)
-        # wait for timer to fire
-        time.sleep(ms(150) + ms(20))
-        # check that timer was fired
-        self.assertIsNotNone(mixin_delayed_write.timer_fired_at)
-        delta_time = mixin_delayed_write.timer_fired_at - start_time
-        self.assertGreaterEqual(delta_time, expected_delay - ms(5))
-        self.assertLess(delta_time, expected_delay + ms(20))
+    def join(self, timer):
+        timer.thread.join(5)
+        self.assertFalse(timer.thread.is_alive())
 
-    def test_delayed_write_disabled(self):
-        """
-        Test that commit is called immediately when delayed write is disabled
-        """
-        mixin_delayed_write = MockMixinDelayedWrite(delayed_write_enabled=True)
-        # change parameters
-        mixin_delayed_write._set_delayed_write(False)
-        # start timer
-        mixin_delayed_write._restart_delayed_timer()
-        # check that timer was fired
-        self.assertIsNotNone(mixin_delayed_write.timer_fired_at)
+    def test_separate_bursts_reach_the_ini_file(self):
+        class Config(ConfigModel):
+            color = "original"
 
-    def test_restart_delayed_timer(self):
-        """
-        Test that restart works
-        """
-        mixin_delayed_write = MockMixinDelayedWrite(delayed_write_enabled=False, delay_seconds=ms(900))
-        # change parameters
-        mixin_delayed_write._set_delayed_write(True, delay_seconds=ms(100))
-        # start timer
-        time_start = time.time()
-        mixin_delayed_write._restart_delayed_timer()
-        # delay a bit
-        time.sleep(ms(50))
-        # check that timer was not fired
-        self.assertIsNone(mixin_delayed_write.timer_fired_at)
-        # restart timer
-        mixin_delayed_write._restart_delayed_timer()
-        # check that timer was not fired
-        self.assertIsNone(mixin_delayed_write.timer_fired_at)
-        # delay a bit
-        time.sleep(ms(50))
-        # restart timer
-        mixin_delayed_write._restart_delayed_timer()
-        # check that timer was not fired
-        self.assertIsNone(mixin_delayed_write.timer_fired_at)
-        # wait for timer to fire
-        time.sleep(ms(100) + ms(20))
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "test.ini")
+            config = Config(filename)
+            serializer = config._serializer
+            serializer._set_delayed_write(True, 0.01)
+            for value in ("first", "second"):
+                with serializer._write_lock:
+                    config.color = value
+                    timer = serializer._timer
+                self.join(timer)
+                self.assertIsNone(serializer._timer)
+                parser = configparser.ConfigParser()
+                parser.read(filename)
+                self.assertEqual(parser["Global"]["color"], value)
+            serializer.close()
 
-        expected_delay = ms(50) + ms(50) + ms(100)
+    def test_restart_coalesces_pending_writes(self):
+        self.writer._restart_delayed_timer()
+        timer = self.writer._timer
+        self.writer._restart_delayed_timer()
+        self.assertIs(self.writer._timer, timer)
+        self.commit.assert_not_called()
+        timer._on_exit()
+        self.writer.flush()
+        self.commit.assert_called_once_with()
 
-        # check that timer was fired
-        self.assertIsNotNone(mixin_delayed_write.timer_fired_at)
-        delta_time = mixin_delayed_write.timer_fired_at - time_start
-        self.assertGreaterEqual(delta_time, expected_delay - ms(5))
-        self.assertLess(delta_time, expected_delay + ms(20))
+    def test_disabling_delay_flushes_then_writes_synchronously(self):
+        for enabled, delay in ((False, 60), (True, 0)):
+            with self.subTest(enabled=enabled, delay=delay):
+                self.commit.reset_mock()
+                self.writer._set_delayed_write(True, 60)
+                self.writer._restart_delayed_timer()
+                timer = self.writer._timer
+                self.writer._set_delayed_write(enabled, delay)
+                self.join(timer)
+                self.commit.assert_called_once_with()
+                self.writer._restart_delayed_timer()
+                self.assertEqual(self.commit.call_count, 2)
+                self.assertIsNone(self.writer._timer)
+
+    def test_flush_and_reschedule_while_worker_is_waiting_for_lock(self):
+        with self.lock:
+            self.writer._restart_delayed_timer()
+            old = self.writer._timer
+            old.restart(0)
+            self.writer.flush()
+            self.writer._restart_delayed_timer()
+            new = self.writer._timer
+        self.join(old)
+        self.assertIs(self.writer._timer, new)
+        self.commit.assert_called_once_with()
+        self.writer.close()
+        self.join(new)
+        self.assertEqual(self.commit.call_count, 2)
+
+    def test_background_error_is_reported_and_retryable(self):
+        error = OSError("write failed")
+        self.commit.side_effect = [error, None]
+        self.writer._restart_delayed_timer()
+        self.writer._timer._on_exit()
+        with self.assertRaises(OSError) as raised:
+            self.writer.flush()
+        self.assertIs(raised.exception, error)
+        self.commit.assert_called_once_with()
+        self.writer.flush()
+        self.writer.close()
+        self.assertEqual(self.commit.call_count, 2)
+
+    def test_failed_close_can_be_retried(self):
+        self.commit.side_effect = [OSError("write failed"), None]
+        self.writer._restart_delayed_timer()
+        timer = self.writer._timer
+        with self.assertRaisesRegex(OSError, "write failed"):
+            self.writer.close()
+        self.join(timer)
+        self.writer.close()
+        self.writer.close()
+        self.writer.flush()
+        self.assertEqual(self.commit.call_count, 2)
+        with self.assertRaisesRegex(ValueError, "closed"):
+            self.writer._restart_delayed_timer()
+
+    def test_completed_timer_releases_writer(self):
+        self.writer._restart_delayed_timer()
+        timer = self.writer._timer
+        timer._on_exit()
+        reference = weakref.ref(self.writer)
+        del self.writer
+        gc.collect()
+        self.assertIsNone(reference())
+
+    def test_process_exit_commits_without_waiting_for_timeout(self):
+        script = """
+from configmodel.MixinDelayedWrite import MixinDelayedWrite
+
+class Writer(MixinDelayedWrite):
+    def _commit_delayed_write(self):
+        print("committed")
+
+Writer(True, 120)._restart_delayed_timer()
+"""
+        env = dict(os.environ, PYTHONPATH=str(Path(configmodel.__file__).parent.parent))
+        process = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True,
+            text=True, timeout=15, check=True,
+        )
+        self.assertEqual(process.stdout.strip(), "committed")
 
 
 if __name__ == '__main__':
