@@ -1,130 +1,124 @@
-# -*- coding: utf-8 -*-
 import configparser
 import os
 
-from configmodel.Logger import Log
-from configmodel.MixinCachedValues import MixinCachedValues
-from configmodel.MixinDelayedWrite import MixinDelayedWrite
-from configmodel.SerializerBase import SerializerBase
+from . import _ini_file
+from .errors import ConfigReadError, ConfigSchemaError, ConfigValueError, ConfigWriteError
+from .MixinCachedValues import MixinCachedValues
+from .MixinDelayedWrite import MixinDelayedWrite
+from .SerializerBase import SerializerBase
 
 
 class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
     DEFAULT_SECTION = "Global"
 
-    class ParameterLocation:
-
-        def __init__(self):
-            self.section = None
-            self.parameter = None
-
-        @property
-        def full_name(self):
-            return f"[{self.section}] {self.parameter}"
-
-        def __repr__(self):
-            return self.full_name
-
     def __init__(self, filename):
-        SerializerBase.__init__(self, filename)
+        # Follow a symlink once, so replacement updates the file, not the link.
+        SerializerBase.__init__(self, os.path.realpath(os.fsdecode(filename)))
         MixinCachedValues.__init__(self)
+        self._lock = _ini_file.path_lock(self.filename)
         MixinDelayedWrite.__init__(self, delayed_write_enabled=False)
+        self._fields = {}
+        self.configure()
 
-    @staticmethod
-    def _get_parameter_location(path):
-        """
-        Get section and parameter name from path
-        """
-        location = SerializerIni.ParameterLocation()
+    def configure(self, *, encoding="utf-8", interpolation=False, read_only=False):
+        self.encoding = encoding
+        self.interpolation = interpolation
+        self.read_only = read_only
+
+    @classmethod
+    def _cache_key(cls, path):
+        if not path:
+            raise ValueError("Parameter path is empty")
         if len(path) == 1:
-            # place parameter in default section
-            location.section = SerializerIni.DEFAULT_SECTION
-            location.parameter = path[0]
-        else:
-            assert len(path) > 1
-            # place parameter in section
-            location.section = path[0]
-            location.parameter = ".".join(path[1:])
-        return location
+            return cls.DEFAULT_SECTION, path[0].lower()
+        return path[0], ".".join(path[1:]).lower()
 
-    def _commit_delayed_write(self):
-        """
-        Write cached values to INI file
-        """
-        Log.debug(f"Writing cached values to INI file: {self.filename}")
-        ini = configparser.ConfigParser()
-        ini.read(self.filename)
-        for full_name, cached_value in self._cached_values.items():
-            location = self._get_parameter_location(cached_value.path)
-            if not ini.has_section(location.section):
-                ini.add_section(location.section)
-            do_write = False
-            # write value if it is dirty
-            if cached_value.is_dirty:
-                do_write = True
-            # also write value if it is not in INI file
-            if not ini.has_option(location.section, location.parameter):
-                do_write = True
-            # write value
-            if do_write:
-                ini.set(location.section, location.parameter, str(cached_value.value))
-        with open(self.filename, "w") as config_file:
-            ini.write(config_file)
-        self._set_not_dirty()
-
-    def set_value(self, path, value):
-        if not path:
-            raise ValueError("Parameter path is empty. This is likely a bug in ConfigModel. Please report it.")
-        # set cached value
-        self.set_cached_value(path, value, is_dirty=True)
-        # initiate delayed write
-        self._restart_delayed_timer()
-
-    def get_value(self, path):
-        if not path:
-            raise ValueError("Parameter path is empty. This is likely a bug in ConfigModel. Please report it.")
-        Log.debug(f"Getting value of field '{path}'")
-        # get cached value
-        cached_value = self.get_cached_value(path)
-        return cached_value
+    @classmethod
+    def _schema(cls, fields):
+        by_key = {}
+        for field in fields:
+            path = field.path
+            for name in path:
+                if (not isinstance(name, str) or not name.strip() or name != name.strip()
+                        or any(c in name for c in "\r\n[]=:") or name.startswith(("#", ";"))):
+                    raise ConfigSchemaError(f"Invalid INI name in {path!r}")
+            if len(path) > 1 and path[0] in (cls.DEFAULT_SECTION, configparser.DEFAULTSECT):
+                raise ConfigSchemaError(f"Reserved INI section {path[0]!r}")
+            key = cls._cache_key(path)
+            if key in by_key:
+                raise ConfigSchemaError(
+                    f"Duplicate INI address for {by_key[key].path!r} and {path!r}"
+                )
+            by_key[key] = field
+        return by_key
 
     def write_default_values_from_model(self, default_values):
-        """
-        Write default values to configuration file, if they are not already set
-        """
-        if not os.path.exists(self.filename):
-            Log.debug(f"Creating new configuration file: {self.filename}")
-            open(self.filename, "w").close()
-        ini = configparser.ConfigParser()
-        ini.read(self.filename)
+        with self._lock:
+            self._fields = self._schema(default_values)
+            self._sync({})
 
-        # read all values from INI file to cache
-        cached_values = {}
-        for section in ini.sections():
-            section_path = []
-            if section != SerializerIni.DEFAULT_SECTION:
-                section_path = [section]
-            for parameter in ini[section]:
-                parameter_path = section_path + parameter.split(".")
-                value = ini[section][parameter]
-                full_name = self._path_to_str(parameter_path)
-                cached_values[full_name] = self.CachedValue(parameter_path, value, False)
+    def _sync(self, updates):
+        """Apply only local edits to the latest file, then publish a clean snapshot."""
+        ini, exists = _ini_file.load(self.filename, self.encoding, self.interpolation)
+        changed = not exists
+        supplied = {}
+        for key, field in self._fields.items():
+            section, option = key
+            if not ini.has_section(section):
+                ini.add_section(section)
+                changed = True
+            if key in updates or not ini.has_option(section, option):
+                value = updates.get(key, field.value)
+                try:
+                    ini.set(section, option, str(value))
+                except (ValueError, configparser.Error) as error:
+                    raise ConfigValueError(f"Invalid value for [{section}] {option}") from error
+                supplied[key] = value
+                changed = True
 
-        # write default values, if not already set in INI file
-        for field in default_values:
-            location = self._get_parameter_location(field.path)
-            if not ini.has_section(location.section):
-                ini.add_section(location.section)
-            if not ini.has_option(location.section, location.parameter):
-                Log.debug(f"Writing default value of field '{field.path}' to '{field.value}', location: {location}")
-                ini.set(location.section, location.parameter, str(field.value))
-            # add to cached values (if not already there)
-            full_name = self._path_to_str(field.path)
-            if full_name not in cached_values:
-                cached_values[full_name] = self.CachedValue(field.path, field.value, False)
-        # assign cached values
-        self.assign_cached_values(cached_values)
-        # write INI file
-        with open(self.filename, "w") as config_file:
-            ini.write(config_file)
+        # Build the cache from the model, never from every key in the input file.
+        # Resolve DEFAULT and interpolations only after all sections are present.
+        snapshot = {}
+        for key, field in self._fields.items():
+            section, option = key
+            try:
+                value = ini.get(section, option)
+            except configparser.Error as error:
+                raise ConfigReadError(
+                    f"Cannot resolve [{section}] {option} in {self.filename!r}"
+                ) from error
+            if key in supplied and str(supplied[key]) == value:
+                value = supplied[key]
+            elif self._cached_values and key in self._cached_values:
+                old = self._cached_values[key].value
+                if str(old) == value:
+                    value = old
+            snapshot[key] = self.CachedValue(field.path, value)
 
+        if changed and not self.read_only:
+            _ini_file.replace(self.filename, ini, self.encoding)
+        self.assign_cached_values(snapshot)
 
+    def _commit_delayed_write(self):
+        with self._lock:
+            updates = {k: v.value for k, v in self._cached_values.items() if v.is_dirty}
+            if updates:
+                self._sync(updates)
+
+    def set_value(self, path, value):
+        key = self._cache_key(path)
+        with self._lock:
+            if self.read_only:
+                raise ConfigWriteError(f"Read-only configuration {self.filename!r}")
+            if key not in self._fields:
+                raise ConfigSchemaError(f"Unknown field {path!r}")
+            if self._delayed_write_enabled and self._delay_seconds > 0:
+                self.set_cached_value(path, value)
+                self._restart_delayed_timer()
+            else:
+                self._sync({key: value})
+
+    def get_value(self, path):
+        self._cache_key(path)
+        with self._lock:
+            return self.get_cached_value(path)

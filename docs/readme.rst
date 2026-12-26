@@ -1,2 +1,6 @@
-.. _readme:
-.. include:: ../README.rst
+:orphan:
+
+Overview
+========
+
+The :doc:`home page <index>` contains the installation instructions and examples.
