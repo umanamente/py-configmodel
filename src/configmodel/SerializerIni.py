@@ -1,5 +1,6 @@
 import configparser
 import os
+from contextlib import contextmanager
 
 from . import _ini_file
 from ._values import FieldCodec
@@ -21,6 +22,7 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
         self._lock = _ini_file.path_lock(self.filename)
         MixinDelayedWrite.__init__(self, delayed_write_enabled=False, write_lock=self._lock)
         self._fields = {}
+        self._batch = None
         self.configure()
 
     def configure(self, *, encoding="utf-8", interpolation=False, read_only=False, typed=True):
@@ -85,7 +87,7 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
                     return field.validate(old)
         return field.decode(raw)
 
-    def _sync(self, updates):
+    def _sync(self, updates, *, save=True):
         """Apply only local edits to the latest file, then publish a clean snapshot."""
         ini, exists = _ini_file.load(self.filename, self.encoding, self.interpolation)
         changed = not exists
@@ -120,9 +122,44 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
             value = self._value(ini, key, field, supplied)
             snapshot[key] = self.CachedValue(field.path, value)
 
-        if changed and not self.read_only:
+        if changed and save and not self.read_only:
             _ini_file.replace(self.filename, ini, self.encoding)
         self.assign_cached_values(snapshot)
+
+    @contextmanager
+    def batch(self):
+        """Stage edits, publishing one snapshot when the outer block succeeds."""
+        with self._lock:
+            self._check_write_open()
+            if self.read_only:
+                raise ConfigWriteError(f"Read-only configuration {self.filename!r}")
+            outer = self._batch
+            if outer is None:
+                self.flush()
+            self._batch = {}
+            if outer is not None:
+                self._batch.update(outer)
+            try:
+                yield
+                if outer is not None:
+                    outer.update(self._batch)
+                elif self._batch:
+                    self._sync(self._batch)
+            finally:
+                self._batch = outer
+
+    def reload(self):
+        with self._lock:
+            self._check_write_open()
+            if self._batch is not None or self._pending_write:
+                raise ConfigConflictError("Cannot reload with pending edits")
+            self._sync({}, save=False)
+
+    def flush(self):
+        with self._lock:
+            if self._batch is not None:
+                raise ConfigConflictError("Finish the batch before flushing or closing")
+            super().flush()
 
     def _commit_delayed_write(self):
         with self._lock:
@@ -144,13 +181,34 @@ class SerializerIni(SerializerBase, MixinCachedValues, MixinDelayedWrite):
             if field.env is not None and field.env in os.environ:
                 raise ConfigConflictError(f"Environment overrides {field.label}")
             value = field.validate(value)
-            if self._delayed_write_enabled and self._delay_seconds > 0:
+            if self._batch is not None:
+                self._batch[key] = value
+            elif self._delayed_write_enabled and self._delay_seconds > 0:
                 self._restart_delayed_timer()
                 self.set_cached_value(path, value)
             else:
                 self._sync({key: value})
 
     def get_value(self, path):
-        self._cache_key(path)
+        key = self._cache_key(path)
         with self._lock:
+            if self._batch is not None and key in self._batch:
+                return self._batch[key]
             return self.get_cached_value(path)
+
+    def write_template(self, declarations):
+        """Generate a new file using only non-sensitive schema defaults."""
+        ini = configparser.ConfigParser(interpolation=None)
+        for key, declaration in self._schema(declarations).items():
+            field = FieldCodec(key, declaration, self.typed)
+            if field.secret:
+                continue
+            section, option = key
+            if not ini.has_section(section):
+                ini.add_section(section)
+            text = "" if field.default is None and (
+                field.field.required or not field.nullable
+            ) else field.encode(field.default)
+            ini.set(section, option, text)
+        with self._lock:
+            _ini_file.replace(self.filename, ini, self.encoding, create_only=True)
