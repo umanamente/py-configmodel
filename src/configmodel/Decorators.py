@@ -1,45 +1,36 @@
-# -*- coding: utf-8 -*-
+"""Class decorators for binding a root model or naming a nested section."""
 import inspect
 import os
 
-from configmodel.Logger import Log
+from configmodel.errors import ConfigSchemaError
+from configmodel.ConfigModel import ConfigModel
 
-from configmodel import ConfigModel
 
-
-def config_file(filename):
-    """
-    Decorator for ConfigModel classes to set the config file
-    """
-    Log.debug("config_file decorator called, filename: %s" % filename)
-
+def config_file(filename, **options):
+    """Bind a model to a file, resolving a relative name beside its module."""
     def decorator(cls):
-        """
-        :type cls: ConfigModel
-        """
-        # check if file path is relative
-        if not os.path.isabs(filename):
-            # file must be relative to the same directory as the script using the decorator
-            client_script_path = inspect.getfile(cls)
-            client_script_dir = os.path.dirname(client_script_path)
-            abs_file_path = os.path.join(client_script_dir, filename)
-        else:
-            abs_file_path = filename
-
-        cls._register_as_static_config(filename=abs_file_path)
+        if not isinstance(cls, type) or not issubclass(cls, ConfigModel):
+            raise ConfigSchemaError("@config_file requires a ConfigModel subclass")
+        path = os.fsdecode(filename)
+        if not os.path.isabs(path):
+            path = os.path.join(os.path.dirname(inspect.getfile(cls)), path)
+        cls._register_as_static_config(filename=os.path.realpath(path), **options)
         return cls
 
     return decorator
 
 
 def nested_field(field_name):
-    """
-    Decorator for nested ConfigModel classes to define the field name in the parent class
-    """
+    """Name a section without creating an instance or binding it to a root."""
+    if not isinstance(field_name, str) or not field_name.strip():
+        raise ConfigSchemaError("A section name must be a nonempty string")
+
     def decorator(cls):
-        """
-        :type cls: ConfigModel
-        """
-        cls._decorated_as_static_field(field_name=field_name)
+        if not isinstance(cls, type):
+            raise ConfigSchemaError("@nested_field requires a class")
+        if "_nested_field_name" in vars(cls) or "_instance" in vars(cls):
+            raise ConfigSchemaError(f"Conflicting decorators on {cls.__name__}")
+        cls._nested_field_name = field_name
         return cls
+
     return decorator
