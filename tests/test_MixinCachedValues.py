@@ -16,7 +16,7 @@ class TestMixinCachedValues(unittest.TestCase):
         self.assertFalse(mixin1._is_dirty)
         mixin1.set_cached_value(["a", "b"], "value")
         self.assertTrue(mixin1._is_dirty)
-        self.assertTrue(mixin1._cached_values["a.b"].is_dirty)
+        self.assertTrue(mixin1._cached_values[("a", "b")].is_dirty)
         mixin1._set_not_dirty()
         self.assertFalse(mixin1._is_dirty)
 
@@ -28,7 +28,7 @@ class TestMixinCachedValues(unittest.TestCase):
         self.assertFalse(mixin1._is_dirty)
         mixin1.set_cached_value(["a", "b"], "value", is_dirty=False)
         self.assertFalse(mixin1._is_dirty)
-        self.assertFalse(mixin1._cached_values["a.b"].is_dirty)
+        self.assertFalse(mixin1._cached_values[("a", "b")].is_dirty)
 
     def test_get_set_values(self):
         """
@@ -46,4 +46,3 @@ class TestMixinCachedValues(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-

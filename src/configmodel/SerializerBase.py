@@ -1,13 +1,18 @@
-# -*- coding: utf-8 -*-
-from typing import List
+from dataclasses import dataclass
+from typing import Any, List, Optional
+
+from .FieldBase import FieldBase
 
 
 class SerializerBase:
 
+    @dataclass
     class FieldDefaultValue:
-        def __init__(self, path, value):
-            self.path = path
-            self.value = value
+        path: List[str]
+        value: Any
+        annotation: Any = None
+        field: Optional[FieldBase] = None
+        has_default: bool = True
 
     def __init__(self, filename):
         self.filename = filename

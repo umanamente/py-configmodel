@@ -1,35 +1,23 @@
-# -*- coding: utf-8 -*-
+import os
 
-from configmodel.SerializerIni import SerializerIni
+from .errors import ConfigSchemaError
+from .SerializerIni import SerializerIni
 
 
 class SerializersFactory:
-
-    SUPPORTED_SERIALIZERS = [
-        [SerializerIni, [".ini"]]
-    ]
+    SUPPORTED_SERIALIZERS = [(SerializerIni, (".ini",))]
 
     @classmethod
     def get_all_supported_extensions(cls):
-        """
-        Get all supported extensions
-        """
-        extensions = []
-        for serializer in cls.SUPPORTED_SERIALIZERS:
-            extensions += serializer[1]
-        return extensions
+        return [ext for _, extensions in cls.SUPPORTED_SERIALIZERS for ext in extensions]
 
     @classmethod
     def get_serializer_by_filename(cls, filename):
-        """
-        Get serializer by filename
-        """
-        for serializer in cls.SUPPORTED_SERIALIZERS:
-            for extension in serializer[1]:
-                if filename.endswith(extension):
-                    return serializer[0](filename)
-        else:
-            raise Exception("Unknown file extension for filename: %s. Supported extensions: %s" % (
-                filename,
-                ", ".join(["'%s'" % extension for extension in cls.get_all_supported_extensions()])
-            ))
+        filename = os.fsdecode(filename)
+        for serializer, extensions in cls.SUPPORTED_SERIALIZERS:
+            if filename.lower().endswith(tuple(extensions)):
+                return serializer(filename)
+        supported = ", ".join(cls.get_all_supported_extensions())
+        raise ConfigSchemaError(
+            f"Unknown file extension for {filename!r}. Supported extensions: {supported}"
+        )
