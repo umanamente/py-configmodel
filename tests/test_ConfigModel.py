@@ -1,29 +1,27 @@
 import os
 import unittest
+from unittest.mock import patch
+
+from mock_Serializer import MockSerializer, mock_return_path_as_value
+
+from configmodel import ConfigModel, config_file, nested_field
+from configmodel.errors import ConfigSchemaError
+from configmodel.FieldBase import FieldBase
 
 __author__ = "Vasily Maslyukov"
 __license__ = "MIT"
 
-from unittest.mock import patch
-
-from configmodel import ConfigModel, config_file, nested_field
-from configmodel.FieldBase import FieldBase
-from configmodel.Logger import Log
-from mock_Serializer import mock_return_path_as_value, MockSerializer
-
 TEST_CONFIG_FILE = "config.mock"
 ANOTHER_CONFIG_FILE = "second_config.mock"
-
-# enable logging
-Log.logging_enabled = True
 
 
 class TestConfigModel(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        # add mock serializer for *.mock extension
-        MockSerializer.register_in_factory()
+        registry = MockSerializer.registration()
+        registry.start()
+        self.addCleanup(registry.stop)
 
     def test_forbid_instances_of_static_config(self):
         """
@@ -33,8 +31,7 @@ class TestConfigModel(unittest.TestCase):
         class StaticConfig(ConfigModel):
             product_key = "1234567890"
 
-        with self.assertRaises(Exception):
-            # this should fail
+        with self.assertRaises(ConfigSchemaError):
             StaticConfig()
 
     def test_allow_instances_of_non_static_config(self):
@@ -122,7 +119,7 @@ class TestConfigModel(unittest.TestCase):
         """
         If nested class is decorated with @nested_field, it's not allowed to define an instance of the same class.
         """
-        with self.assertRaises(Exception):
+        with self.assertRaises(ConfigSchemaError):
             @config_file(TEST_CONFIG_FILE)
             class RootConfig(ConfigModel):
                 # use decorator
@@ -154,10 +151,10 @@ class TestConfigModel(unittest.TestCase):
 
         # check paths
         with patch.object(MockSerializer, "get_value", side_effect=mock_return_path_as_value) as mock_get_value:
-            val = StaticConfig.product_key
+            self.assertEqual("product_key", StaticConfig.product_key)
             mock_get_value.assert_called_with(["product_key"])
             # accessing field using static class, but serializer should receive @nested_field path
-            val = StaticConfig.NestedConfig.parameter1
+            self.assertEqual("magenta_config.parameter1", StaticConfig.NestedConfig.parameter1)
             mock_get_value.assert_called_with(["magenta_config", "parameter1"])
 
     def test_initialize_fields_empty_values(self):
@@ -185,9 +182,9 @@ class TestConfigModel(unittest.TestCase):
         # check paths
         with patch.object(MockSerializer, "get_value", side_effect=mock_return_path_as_value) as mock_get_value:
             # accessing field using static class, but serializer should receive @nested_field path
-            val = StaticConfig.NestedConfig.parameter1
+            self.assertEqual("purple_config.parameter1", StaticConfig.NestedConfig.parameter1)
             mock_get_value.assert_called_with(["purple_config", "parameter1"])
-            val = StaticConfig.NestedConfig.parameter2
+            self.assertEqual("purple_config.parameter2", StaticConfig.NestedConfig.parameter2)
             mock_get_value.assert_called_with(["purple_config", "parameter2"])
 
     def test_paths(self):
@@ -222,13 +219,19 @@ class TestConfigModel(unittest.TestCase):
 
         # test get_value
         with patch.object(MockSerializer, "get_value", side_effect=mock_return_path_as_value) as mock_get_value:
-            val = StaticConfig.string_value
+            self.assertEqual("string_value", StaticConfig.string_value)
             mock_get_value.assert_called_with(["string_value"])
-            val = StaticConfig.ApiKey.client_id
+            self.assertEqual("api_key.client_id", StaticConfig.ApiKey.client_id)
             mock_get_value.assert_called_with(["api_key", "client_id"])
-            val = StaticConfig.MultilevelConfig.RedConfig.red_parameter
+            self.assertEqual(
+                "multilevel_config.red_config.red_parameter",
+                StaticConfig.MultilevelConfig.RedConfig.red_parameter,
+            )
             mock_get_value.assert_called_with(["multilevel_config", "red_config", "red_parameter"])
-            val = StaticConfig.MultilevelConfig.RenamedConfig.green_parameter
+            self.assertEqual(
+                "multilevel_config.green_config.green_parameter",
+                StaticConfig.MultilevelConfig.RenamedConfig.green_parameter,
+            )
             mock_get_value.assert_called_with(["multilevel_config", "green_config", "green_parameter"])
 
         # test set_value
@@ -264,23 +267,16 @@ class TestConfigModel(unittest.TestCase):
         """
         Check that unsupported fields are not allowed
         """
-        with self.assertRaises(Exception):
-            # this should fail
-            @config_file(TEST_CONFIG_FILE)
-            class UnsupportedDict(ConfigModel):
-                unsupported_field = {"key1": "value1", "key2": "value2"}
-
-        with self.assertRaises(Exception):
-            # this should fail
-            @config_file(TEST_CONFIG_FILE)
-            class UnsupportedList(ConfigModel):
-                unsupported_field = ["value1", "value2"]
-
-        with self.assertRaises(Exception):
-            # this should fail
-            @config_file(TEST_CONFIG_FILE)
-            class UnsupportedSet(ConfigModel):
-                unsupported_field = {"value1", "value2"}
+        cases = (
+            {"key1": "value1", "key2": "value2"},
+            ["value1", "value2"],
+            {"value1", "value2"},
+        )
+        for value in cases:
+            with self.assertRaisesRegex(ConfigSchemaError, "unsupported_field"):
+                @config_file(TEST_CONFIG_FILE)
+                class Unsupported(ConfigModel):
+                    unsupported_field = value
 
     def test_uninitialized_fields(self):
         """
@@ -296,6 +292,8 @@ class TestConfigModel(unittest.TestCase):
         # assign to uninitialized fields
         UninitializedConfig.parameter1 = "7777"
         UninitializedConfig.NestedConfig.parameter2 = "8888"
+        self.assertEqual("7777", UninitializedConfig.parameter1)
+        self.assertEqual("8888", UninitializedConfig.NestedConfig.parameter2)
 
     def test_access_undefined_properties_1(self):
         """
@@ -309,6 +307,7 @@ class TestConfigModel(unittest.TestCase):
                 parameter2 = "5678"
 
         UndefinedConfig.NestedConfig.undefined_property = "new value"
+        self.assertEqual("new value", UndefinedConfig.NestedConfig.undefined_property)
 
     def test_access_undefined_properties_2(self):
         """
@@ -323,10 +322,11 @@ class TestConfigModel(unittest.TestCase):
                 parameter2 = "5678"
 
         UndefinedConfig.NestedConfig.undefined_property = "new value"
+        self.assertEqual("new value", UndefinedConfig.NestedConfig.undefined_property)
 
     def test_filename_not_specified(self):
         """
-        Check that exception is raised if config file is not specified
+        Check that a detached model can store settings in memory
         """
         class UndefinedConfig(ConfigModel):
             parameter1 = "1234"
@@ -347,7 +347,7 @@ class TestConfigModel(unittest.TestCase):
             class NestedConfig(ConfigModel):
                 parameter2 = "5678"
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(AttributeError):
             UndefinedConfig.NestedConfig = "new value"
 
     def test_fields_base(self):
@@ -363,35 +363,17 @@ class TestConfigModel(unittest.TestCase):
 
         # check that serializer receives correct paths
         with patch.object(MockSerializer, "get_value", side_effect=mock_return_path_as_value) as mock_get_value:
-            val = RootConfig.generic_value
+            self.assertEqual("renamed_generic_value", RootConfig.generic_value)
             mock_get_value.assert_called_with(["renamed_generic_value"])
-            val = RootConfig.NestedConfig.nested_value
+            self.assertEqual(
+                "nested_config.renamed_nested_value", RootConfig.NestedConfig.nested_value
+            )
             mock_get_value.assert_called_with(["nested_config", "renamed_nested_value"])
 
     def test_decorator_filename_same_directory(self):
         """
         Check that @config_file decorator creates a file in the same directory as the script
         """
-        # change current directory to the temp directory
-        import tempfile
-        temp_dir = tempfile.mkdtemp()
-
-        assert temp_dir is not None
-        assert os.path.isdir(temp_dir)
-
-        current_dir = os.getcwd()
-
-        # add cleanup action
-        def _cleanup_action():
-            # change current directory back to the original directory
-            os.chdir(current_dir)
-            # remove temp directory
-            os.rmdir(temp_dir)
-        self.addCleanup(_cleanup_action)
-
-        # change current directory to the temp directory
-        os.chdir(temp_dir)
-
         @config_file(TEST_CONFIG_FILE)
         class StaticConfig(ConfigModel):
             product_key = "1234"
@@ -403,6 +385,20 @@ class TestConfigModel(unittest.TestCase):
         expected_file_path = os.path.join(script_dir, TEST_CONFIG_FILE)
 
         self.assertEqual(expected_file_path, config_filename, "Config file was not created in the same directory as the script")
+
+    def test_relative_filename_resolves_outside_working_directory(self):
+        module_dir = os.path.join(os.getcwd(), "other-module")
+        with patch("configmodel.Decorators.inspect") as source:
+            source.getfile.return_value = os.path.join(module_dir, "settings.py")
+
+            @config_file(TEST_CONFIG_FILE)
+            class StaticConfig(ConfigModel):
+                setting = "default"
+
+        self.assertEqual(
+            os.path.join(module_dir, TEST_CONFIG_FILE),
+            StaticConfig._get_instance()._serializer.filename,
+        )
 
 
 if __name__ == '__main__':
